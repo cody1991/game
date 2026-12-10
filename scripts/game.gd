@@ -81,11 +81,6 @@ var facing := Vector2.RIGHT
 var hp := 6
 var run_coins := 0
 var run_kills := 0
-var leaderboard_url := ""
-var leaderboard_entries: Array = []
-var leaderboard_status := ""
-var leaderboard_sending := false
-var leaderboard_input: LineEdit
 var card_progress := 0
 var card_goal := 5
 var levels := {}
@@ -177,7 +172,6 @@ func _ready() -> void:
 		var path := "res://assets/characters/%s_pixel_walk.png" % id
 		hero_walk_sheets.append(load(path) if ResourceLoader.exists(path) else null)
 	_load_progress()
-	_setup_leaderboard()
 	if OS.get_cmdline_user_args().has("--fusion-preview"):
 		fusion_preview = true
 		start_run()
@@ -218,10 +212,6 @@ func _input(event: InputEvent) -> void:
 		var mode := DisplayServer.window_get_mode()
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if mode == DisplayServer.WINDOW_MODE_FULLSCREEN else DisplayServer.WINDOW_MODE_FULLSCREEN)
 		return
-	if leaderboard_input and leaderboard_input.visible and leaderboard_input.has_focus() and event is InputEventKey:
-		if event.pressed and event.keycode == KEY_ESCAPE:
-			leaderboard_input.release_focus()
-		return
 	if fusion_preview and event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
 			set_preview_fusion(int(event.keycode - KEY_1))
@@ -254,7 +244,6 @@ func _input(event: InputEvent) -> void:
 		elif state == "paused":
 			state = pause_return
 		elif state == "shop" and shop_screen != "roster":
-			if leaderboard_input: leaderboard_input.hide()
 			shop_screen = "roster"
 			notice_time = 0.0
 		queue_redraw()
@@ -291,24 +280,13 @@ func _input(event: InputEvent) -> void:
 				lore_page = mini(HEROES.size() + 1, lore_page + 1)
 			queue_redraw()
 			return
-		if shop_screen == "leaderboard":
+		if shop_screen == "records":
 			if back_button_rect().has_point(event.position):
-				leaderboard_input.hide()
 				shop_screen = "roster"
-			elif Rect2(710, 136, 140, 38).has_point(event.position):
-				_save_nickname(leaderboard_input.text)
-				leaderboard_input.release_focus()
-				_refresh_leaderboard()
 			queue_redraw()
 			return
-		if Rect2(502, 24, 152, 43).has_point(event.position):
-			_open_leaderboard()
-			queue_redraw()
-			return
-		if shop_screen == "roster" and Rect2(326, 24, 165, 43).has_point(event.position):
-			_open_leaderboard()
-			leaderboard_input.grab_focus()
-			leaderboard_input.select_all()
+		if records_entry_rect().has_point(event.position):
+			_open_records()
 			queue_redraw()
 			return
 		if start_button_rect().has_point(event.position):
@@ -385,10 +363,10 @@ func _input(event: InputEvent) -> void:
 		if shop_screen == "lore":
 			if key == KEY_LEFT: lore_page = maxi(0, lore_page - 1)
 			if key == KEY_RIGHT: lore_page = mini(HEROES.size() + 1, lore_page + 1)
-		elif shop_screen == "leaderboard":
-			if key == KEY_R: _refresh_leaderboard()
+		elif shop_screen == "records":
+			pass
 		elif key == KEY_L:
-			_open_leaderboard()
+			_open_records()
 		elif key == KEY_E:
 			start_run()
 		elif key == KEY_B:
@@ -1441,17 +1419,16 @@ func choose_skill(index: int) -> void:
 
 func end_run(quit_early := false) -> void:
 	if state != "dungeon" and state != "cards" and state != "paused": return
-	var old_leaderboard: Dictionary = save_data.get("leaderboard", {}).duplicate(true)
-	if not fusion_preview and int(elapsed) >= 1 and not leaderboard_url.is_empty():
-		_queue_run()
+	var old_records: Array = run_records().duplicate(true)
+	if not fusion_preview and int(elapsed) >= 1:
+		_record_run()
 	if not _save_progress():
-		save_data["leaderboard"] = old_leaderboard
+		save_data["records"] = old_records
 		if state != "paused": pause_return = state
 		state = "paused"
 		show_notice("结算保存失败，请检查存档后重试。", 30.0)
 		return
 	state = "shop"
-	_send_pending_scores()
 	var result := "已结束本局" if quit_early else "本局结束"
 	show_notice("%s：生存 %d 秒。" % [result, int(elapsed)], 20.0)
 
@@ -1530,154 +1507,27 @@ func _load_progress() -> void:
 	save_data = data
 	equipment.restore(data.get("equipment", {}))
 
-func _setup_leaderboard() -> void:
-	leaderboard_url = OS.get_environment("SCAVENGER_LEADERBOARD_URL").strip_edges().trim_suffix("/")
-	if leaderboard_url.is_empty() and OS.has_feature("web"):
-		var origin = JavaScriptBridge.eval("window.location.origin", true)
-		if origin is String and (origin.begins_with("https://") or origin.begins_with("http://")):
-			leaderboard_url = origin
-	leaderboard_input = LineEdit.new()
-	leaderboard_input.position = Vector2(465, 136)
-	leaderboard_input.size = Vector2(230, 38)
-	leaderboard_input.max_length = 16
-	leaderboard_input.placeholder_text = "输入昵称（最多16字）"
-	leaderboard_input.add_theme_font_override("font", font)
-	leaderboard_input.add_theme_font_size_override("font_size", 16)
-	leaderboard_input.add_theme_color_override("font_color", Color("f3ead3"))
-	leaderboard_input.add_theme_color_override("font_placeholder_color", Color("a8bcb1"))
-	leaderboard_input.add_theme_color_override("caret_color", Color("f1ce8b"))
-	var input_style := StyleBoxFlat.new()
-	input_style.bg_color = Color("172b2b")
-	input_style.border_color = Color("779888")
-	input_style.set_border_width_all(1)
-	input_style.content_margin_left = 10
-	input_style.content_margin_right = 10
-	var focused_style := input_style.duplicate()
-	focused_style.border_color = Color("e4c27e")
-	leaderboard_input.add_theme_stylebox_override("normal", input_style)
-	leaderboard_input.add_theme_stylebox_override("focus", focused_style)
-	leaderboard_input.hide()
-	add_child(leaderboard_input)
-	leaderboard_input.text_submitted.connect(func(value):
-		_save_nickname(value)
-		leaderboard_input.release_focus()
-		_refresh_leaderboard())
-	if not fusion_preview and not leaderboard_url.is_empty(): call_deferred("_send_pending_scores")
+const MAX_RECORDS := 8
 
-func _leaderboard_data() -> Dictionary:
-	var data = save_data.get("leaderboard", {})
-	return data if data is Dictionary else {}
+# Demo build: no server. Best runs stay in the local save (IndexedDB on the web).
+func run_records() -> Array:
+	var records = save_data.get("records", [])
+	return records if records is Array else []
 
-func _queue_run() -> void:
-	var data := _leaderboard_data().duplicate(true)
-	var crypto := Crypto.new()
-	if not data.get("player_id", "") is String or data.get("player_id", "").length() != 32:
-		data.player_id = crypto.generate_random_bytes(16).hex_encode()
-		data.secret = crypto.generate_random_bytes(32).hex_encode()
-	if not data.get("secret", "") is String or data.get("secret", "").length() != 64:
-		data.player_id = crypto.generate_random_bytes(16).hex_encode()
-		data.secret = crypto.generate_random_bytes(32).hex_encode()
-	var pending: Array = data.get("pending", []) if data.get("pending", []) is Array else []
-	pending.append({"run_id": crypto.generate_random_bytes(16).hex_encode(), "duration_seconds": mini(int(elapsed), 86400), "kills": mini(run_kills, 1000000), "hero": HEROES[hero_index].name})
-	data.pending = pending
-	if not data.has("nickname"): data.nickname = "冒险者"
-	save_data["leaderboard"] = data
+func _record_run() -> void:
+	var records: Array = run_records().filter(func(entry): return entry is Dictionary).duplicate(true)
+	records.append({"duration_seconds": mini(int(elapsed), 86400), "kills": mini(run_kills, 1000000), "hero": HEROES[hero_index].name, "date": Time.get_date_string_from_system()})
+	records.sort_custom(func(x, y): return int(x.get("duration_seconds", 0)) > int(y.get("duration_seconds", 0)) or (int(x.get("duration_seconds", 0)) == int(y.get("duration_seconds", 0)) and int(x.get("kills", 0)) > int(y.get("kills", 0))))
+	save_data["records"] = records.slice(0, MAX_RECORDS)
+	# Online leaderboard data from older builds is no longer used.
+	save_data.erase("leaderboard")
 
-func _save_nickname(value: String) -> void:
-	var nickname := value.strip_edges()
-	if nickname.is_empty(): nickname = "冒险者"
-	var previous := _leaderboard_data().duplicate(true)
-	var data := previous.duplicate(true)
-	data.nickname = nickname.left(16)
-	var queued = data.get("pending", [])
-	var last = data.get("last_sent", {})
-	if queued is Array and last is Dictionary and not last.is_empty() and not queued.any(func(run): return run.get("run_id", "") == last.get("run_id", "")):
-		queued.append(last.duplicate(true))
-		data.pending = queued
-	save_data["leaderboard"] = data
-	if not _save_progress():
-		save_data["leaderboard"] = previous
-		leaderboard_status = "昵称保存失败，请检查存档"
-	else:
-		leaderboard_status = "昵称已保存，正在同步已有成绩"
-		_send_pending_scores()
+func _open_records() -> void:
+	shop_screen = "records"
+	notice_time = 0.0
 
-func _open_leaderboard() -> void:
-	shop_screen = "leaderboard"
-	leaderboard_input.text = str(_leaderboard_data().get("nickname", "冒险者"))
-	leaderboard_input.show()
-	_refresh_leaderboard()
-	_send_pending_scores()
-
-func _refresh_leaderboard() -> void:
-	if leaderboard_url.is_empty():
-		leaderboard_status = "当前版本未连接排行榜服务"
-		return
-	leaderboard_status = "正在加载排行榜…"
-	var request := HTTPRequest.new()
-	request.timeout = 12.0
-	add_child(request)
-	request.request_completed.connect(func(result, code, _headers, body):
-		var parsed = null
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
-			var json := JSON.new()
-			if json.parse(body.get_string_from_utf8()) == OK: parsed = json.data
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and parsed is Dictionary and parsed.get("entries", null) is Array:
-			leaderboard_entries = parsed.entries
-			leaderboard_status = "暂无成绩" if leaderboard_entries.is_empty() else ""
-		else:
-			leaderboard_status = "排行榜暂时不可用，请稍后刷新"
-		request.queue_free()
-		queue_redraw())
-	var player_id: String = str(_leaderboard_data().get("player_id", ""))
-	var url := leaderboard_url + "/api/leaderboard"
-	if player_id.length() == 32: url += "?player_id=" + player_id.uri_encode()
-	if request.request(url) != OK:
-		leaderboard_status = "无法连接排行榜服务"
-		request.queue_free()
-
-func _send_pending_scores() -> void:
-	if leaderboard_sending or leaderboard_url.is_empty() or fusion_preview: return
-	var data := _leaderboard_data()
-	var pending = data.get("pending", [])
-	if not pending is Array or pending.is_empty(): return
-	var score: Dictionary = pending[0].duplicate(true)
-	score.player_id = data.get("player_id", "")
-	score.secret = data.get("secret", "")
-	score.nickname = data.get("nickname", "冒险者")
-	var request := HTTPRequest.new()
-	request.timeout = 12.0
-	add_child(request)
-	leaderboard_sending = true
-	request.request_completed.connect(func(result, code, _headers, body):
-		leaderboard_sending = false
-		var parsed = null
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200:
-			var json := JSON.new()
-			if json.parse(body.get_string_from_utf8()) == OK: parsed = json.data
-		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and parsed is Dictionary and parsed.get("ok", false):
-			var current := _leaderboard_data().duplicate(true)
-			var queued: Array = current.get("pending", [])
-			if not queued.is_empty() and queued[0].get("run_id", "") == score.run_id:
-				var before := current.duplicate(true)
-				current.last_sent = queued[0].duplicate(true)
-				queued.pop_front()
-				if current.get("nickname", "冒险者") != score.nickname:
-					queued.push_front(current.last_sent.duplicate(true))
-				current.pending = queued
-				save_data["leaderboard"] = current
-				if not _save_progress(): save_data["leaderboard"] = before
-				else: call_deferred("_send_pending_scores")
-			if shop_screen == "leaderboard": _refresh_leaderboard()
-		else:
-			leaderboard_status = "成绩暂未上传，打开排行榜时会重试"
-		request.queue_free()
-		queue_redraw())
-	var error := request.request(leaderboard_url + "/api/leaderboard", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(score))
-	if error != OK:
-		leaderboard_sending = false
-		leaderboard_status = "成绩暂未上传，打开排行榜时会重试"
-		request.queue_free()
+func records_entry_rect() -> Rect2:
+	return Rect2(502, 24, 152, 43)
 
 func label(pos: Vector2, message: String, size := 20, color := Color("e9e4d1")) -> void:
 	draw_string(font, pos, message, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
@@ -1773,11 +1623,10 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 960, 92), Color("101d23b8") if shop_screen == "roster" else Color("1a2930"))
 		if shop_screen != "roster": draw_line(Vector2(0, 91), Vector2(960, 91), Color("6e897077"), 1)
 		label(Vector2(32, 35), "荒野奇遇团", 25, Color("f5d88e"))
-		if shop_screen != "leaderboard":
-			if shop_screen == "roster":
-				var nickname: String = str(_leaderboard_data().get("nickname", ""))
-				action_button(Rect2(326, 24, 165, 43), "设置昵称" if nickname.is_empty() or nickname == "冒险者" else nickname.left(8) + "  ✎", "secondary", 14)
-			action_button(Rect2(502, 24, 152, 43), "排行榜", "secondary", 16)
+		label(Vector2(182, 40), "DEMO 试玩版", 13, Color("e3bb77"))
+		label(Vector2(182, 60), "无服务器 · 进度与战绩仅存本机", 12, Color("afc5b2"))
+		if shop_screen != "records":
+			action_button(records_entry_rect(), "本地战绩", "secondary", 16)
 		if fullscreen_supported: action_button(Rect2(790, 24, 138, 43), "全屏", "secondary", 15)
 	else:
 		draw_dungeon()
@@ -1878,8 +1727,8 @@ func draw_shop() -> void:
 	if shop_screen == "lore":
 		draw_lore_screen()
 		return
-	if shop_screen == "leaderboard":
-		draw_leaderboard_screen()
+	if shop_screen == "records":
+		draw_records_screen()
 		return
 	var mouse := get_global_mouse_position()
 	var hero: Dictionary = HEROES[hero_index]
@@ -1973,28 +1822,28 @@ func draw_lore_screen() -> void:
 	label_centered(480, 544, "%d / %d" % [lore_page + 1, HEROES.size() + 2], 15, Color("e5e8d6"))
 	action_button(lore_next_rect(), "下一页  ›", "secondary", 14, lore_page < HEROES.size() + 1)
 
-func draw_leaderboard_screen() -> void:
+func draw_records_screen() -> void:
 	draw_equipment_panel(Rect2(26, 105, 908, 475))
 	action_button(back_button_rect(), "‹  返回")
-	label(Vector2(210, 154), "生存排行榜", 24, Color("f5d88e"))
-	label(Vector2(380, 161), "昵称", 14, Color("bacdb9"))
-	action_button(Rect2(710, 136, 140, 38), "保存并刷新", "primary", 15)
-	label(Vector2(64, 200), leaderboard_status, 14, Color("afc5b2"))
+	label(Vector2(210, 154), "本地战绩", 24, Color("f5d88e"))
+	label(Vector2(64, 200), "Demo 版本没有服务器：战绩只保存在当前设备或浏览器，清除站点数据会丢失。保留最佳 %d 局。" % MAX_RECORDS, 14, Color("afc5b2"))
 	draw_rect(Rect2(54, 219, 850, 31), Color("2d453f"))
 	label(Vector2(70, 240), "排名", 14, Color("d9c899"))
-	label(Vector2(150, 240), "冒险者", 14, Color("d9c899"))
+	label(Vector2(150, 240), "日期", 14, Color("d9c899"))
 	label(Vector2(455, 240), "生存时间", 14, Color("d9c899"))
 	label(Vector2(620, 240), "击败", 14, Color("d9c899"))
 	label(Vector2(740, 240), "角色", 14, Color("d9c899"))
-	for i in range(mini(8, leaderboard_entries.size())):
-		var entry = leaderboard_entries[i]
+	var records := run_records()
+	if records.is_empty():
+		label_centered(480, 330, "还没有记录，去荒野里走一趟吧。", 16, Color("c1d2c1"))
+	for i in range(mini(MAX_RECORDS, records.size())):
+		var entry = records[i]
 		if not entry is Dictionary: continue
 		var y := 277.0 + i * 35.0
-		draw_rect(Rect2(54, y - 23, 850, 32), Color("d3b86733") if entry.get("is_self", false) else (Color("ffffff09") if i % 2 == 0 else Color("ffffff03")))
+		draw_rect(Rect2(54, y - 23, 850, 32), Color("ffffff09") if i % 2 == 0 else Color("ffffff03"))
 		var seconds := maxi(0, int(entry.get("duration_seconds", 0)))
 		label(Vector2(74, y), "%02d" % (i + 1), 16, Color("f5d88e") if i < 3 else Color("b5c9b7"))
-		label(Vector2(150, y), str(entry.get("nickname", "冒险者")).left(16), 16, Color("f1ead6"))
-		if entry.get("is_self", false): label(Vector2(370, y), "我", 13, Color("f5d88e"))
+		label(Vector2(150, y), str(entry.get("date", "")), 16, Color("f1ead6"))
 		label(Vector2(455, y), "%02d:%02d" % [int(seconds / 60), seconds % 60], 16, Color("f1ead6"))
 		label(Vector2(620, y), str(int(entry.get("kills", 0))), 16, Color("c1d2c1"))
 		label(Vector2(740, y), str(entry.get("hero", "")), 16, Color("c1d2c1"))

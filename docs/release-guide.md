@@ -14,13 +14,19 @@ godot --headless --path . --export-release "Web" "build/web/index.html"
 
 网页目录应通过 HTTP 服务访问，例如 `python3 -m http.server 8000 --directory build/web`，然后打开 `http://localhost:8000/`。Web 存档位于浏览器存储，和 Mac 应用存档独立；清除浏览器站点数据可能删除存档。
 
-## Netlify 排行榜
+## GitHub Pages
 
-游戏页面使用同源 `/api/leaderboard`。`netlify/functions/leaderboard.mjs` 提供接口，`netlify/database/migrations/001_leaderboard.sql` 建立玩家和成绩表；`netlify.toml` 指定网页及函数目录。先运行 `npm ci`、按上面步骤导出 Web，再使用 Netlify CLI 链接到目标项目并部署，或将项目配置为从源码构建。数据库需要在 Netlify 的项目中启用；Netlify Database 会提供 `NETLIFY_DB_URL`，并在支持迁移的部署流程中应用迁移。若使用外部 PostgreSQL，可在服务端设置 `DATABASE_URL` 并先执行同一 SQL。数据库凭据只保存在服务端环境变量，不能写入游戏文件。
+网页版是纯静态 Demo，没有服务器和数据库，部署在 https://cody1991.github.io/game/ 。
 
-仅把 `build/web` 拖入静态托管不会带上 Functions 和数据库，排行榜会显示不可用。普通静态 HTTP 本地试玩也是如此。部署后检查 `/api/leaderboard` 返回 JSON，并在浏览器里完成一局，确认排行榜出现该成绩。客户端提供的成绩可被篡改，此排行榜仅供休闲试玩，不适合奖励或竞技结算。
+```sh
+tools/run_tests.sh          # 全部测试，不会写入真实存档
+tools/deploy_pages.sh       # 导出 Web 并强制推送到 gh-pages 分支
+tools/deploy_pages.sh --no-push   # 只导出到 build/web
+```
 
-在网页中按 L 或点击营地排行榜进入；匿名身份和待上传成绩保存在当前浏览器。网络失败时保留待上传成绩，重开游戏或打开排行榜会重试；成功后按玩家展示最佳生存时间。昵称修改也会重新同步已有成绩。Mac 本地版本默认不连接线上排行榜，可通过 `SCAVENGER_LEADERBOARD_URL` 环境变量配置兼容的服务地址。
+`gh-pages` 分支只保存导出产物，每次发布都会被覆盖；源码在 `main`。Web 导出关闭了多线程（`variant/thread_support=false`），不需要 COOP/COEP 响应头，所以可以直接放在 GitHub Pages 上。加载页的 Demo 提示来自导出预设里的 `html/head_include`。
+
+战绩只保存在本地存档的 `records` 字段（最多 8 局）。旧版本存档中的线上排行榜数据（`leaderboard`）会在下次结算时删除。
 
 ## itch.io
 
