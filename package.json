@@ -1,0 +1,12 @@
+{
+  "name": "dungeon-scavenger-leaderboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/leaderboard_api.test.mjs"
+  },
+  "dependencies": {
+    "@netlify/database": "^1.1.0",
+    "pg": "^8.16.3"
+  }
+}

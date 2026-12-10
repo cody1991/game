@@ -1,0 +1,28 @@
+; Dungeon scavenger prototype
+config_version=5
+
+[application]
+; Retain the original project identity so existing user:// saves remain accessible.
+config/name="地牢拾荒者"
+run/main_scene="res://main.tscn"
+
+[autoload]
+GameAudio="*res://scripts/audio.gd"
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=640
+window/size/window_width_override=1280
+window/size/window_height_override=853
+window/size/resizable=true
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[input_devices]
+pointing/emulate_mouse_from_touch=true
+
+[rendering]
+textures/vram_compression/import_etc2_astc=true
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
