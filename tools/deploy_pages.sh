@@ -13,6 +13,8 @@ rm -rf build/web/*
 "$GODOT" --headless --path . --editor --quit >/dev/null 2>&1 || true
 "$GODOT" --headless --path . --export-release "Web" build/web/index.html
 rm -f build/web/*.import
+cp LICENSES/GODOT-AND-THIRD-PARTY.txt build/web/Godot-and-third-party-licenses.txt
+cp assets/fonts/OFL.txt build/web/font-license.txt
 touch build/web/.nojekyll
 du -sh build/web
 
